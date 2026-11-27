@@ -1,0 +1,70 @@
+
+local scriptTrigger = 'HomeWizard_P1_Callback'
+
+return {
+    on = {
+        timer = { 'every minute' },
+        httpResponses = { scriptTrigger } -- Luister direct naar de callback
+    },
+    logging = {
+        level = domoticz.LOG_INFO,
+        marker = 'HW_P1'
+    },
+    execute = function(domoticz, item)
+        -- CONFIGURATIE --
+        local homewizardIP = '192.168.1.123' -- Het IP-adres van je HomeWizard P1 meter
+        local p1DeviceIDX   = 123              -- Het IDX-nummer van je Elektriciteit (Actueel + Teller) device
+        ------------------
+
+        -- STAP 1: De timer gaat af -> Vraag data op bij HomeWizard
+        if (item.isTimer) then
+            domoticz.log('Timer afgegaan. Data opvragen bij HomeWizard...', domoticz.LOG_INFO)
+            domoticz.openURL({
+                url = 'http://' .. homewizardIP .. '/api/v1/data',
+                method = 'GET',
+                callback = scriptTrigger
+            })
+            
+        -- STAP 2: De HTTP response komt binnen -> Verwerk de JSON
+        elseif (item.isHTTPResponse) then
+            domoticz.log('HTTP Response ontvangen!', domoticz.LOG_INFO)
+            
+            if (item.ok) then
+                local data = domoticz.utils.fromJSON(item.data)
+                
+                if data then
+                    -- Omrekenen naar Wh en afronden (Cruciaal voor SMR 5.0 meters)
+                    local import_t1 = math.floor(data.total_power_import_t1_kwh * 1000)
+                    local import_t2 = math.floor(data.total_power_import_t2_kwh * 1000)
+                    local export_t1 = math.floor(data.total_power_export_t1_kwh * 1000)
+                    local export_t2 = math.floor(data.total_power_export_t2_kwh * 1000)
+                    
+                    local active_w  = data.active_power_w
+                    local current_import = 0
+                    local current_export = 0
+                    
+                    if active_w >= 0 then
+                        current_import = active_w
+                    else
+                        current_export = math.abs(active_w)
+                    end
+                    
+                    -- Formateer de P1 string
+                    local p1String = import_t1 .. ";" .. import_t2 .. ";" .. export_t1 .. ";" .. export_t2 .. ";" .. current_import .. ";" .. current_export
+                    domoticz.log('Succes! String gegenereerd: ' .. p1String, domoticz.LOG_INFO)
+                    
+                    -- Update het device via de ingebouwde JSON API van Domoticz (dit omzeilt alle dzVents bugs)
+                    domoticz.openURL({
+                        url = domoticz.settings.url .. '/json.htm?type=command&param=udevice&idx=' .. p1DeviceIDX .. '&nvalue=0&svalue=' .. p1String,
+                        method = 'GET'
+                    })
+                    domoticz.log('Update-opdracht naar device IDX ' .. p1DeviceIDX .. ' verzonden.', domoticz.LOG_INFO)
+                else
+                    domoticz.log('Fout: JSON-data is leeg of corrupt.', domoticz.LOG_ERROR)
+                end
+            else
+                domoticz.log('Fout: HomeWizard reageerde niet goed. Statuscode: ' .. tostring(item.statusCode), domoticz.LOG_ERROR)
+            end
+        end
+    end
+}
