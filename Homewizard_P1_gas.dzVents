@@ -1,0 +1,45 @@
+return {
+    on = {
+        timer = { 'every minute' },
+        httpResponses = { 'HomeWizard_Gas_Callback' }
+    },
+    execute = function(domoticz, item)
+        -- CONFIGURATIE --
+        local homewizardIP = '192.168.1.123' -- Vervang door het IP-adres van je P1-meter
+        local gasDeviceIDX  = 123              -- Vervang door het IDX-nummer van je virtuele GAS-device
+        local scriptTrigger = 'HomeWizard_Gas_Callback'
+        ------------------
+
+        -- STAP 1: Vraag data op bij HomeWizard
+        if (item.isTimer) then
+            domoticz.log('HW_Gas: Timer afgegaan. Gasdata opvragen...', domoticz.LOG_INFO)
+            domoticz.openURL({
+                url = 'http://' .. homewizardIP .. '/api/v1/data',
+                method = 'GET',
+                callback = scriptTrigger
+            })
+            
+        -- STAP 2: Verwerk het gasverbruik en stuur naar Domoticz
+        elseif (item.isHTTPResponse and item.trigger == scriptTrigger) then
+            if (item.ok) then
+                local data = domoticz.utils.fromJSON(item.data)
+                
+                if (data and data.total_gas_m3) then
+                    -- Omrekenen van m3 naar liters en afronden naar heel getal
+                    local gasLiters = math.floor(data.total_gas_m3 * 1000)
+                    domoticz.log('HW_Gas: Gasstand verwerkt: ' .. gasLiters .. ' liters', domoticz.LOG_INFO)
+                    
+                    -- Update via de interne JSON API van Domoticz
+                    domoticz.openURL({
+                        url = domoticz.settings.url .. '/json.htm?type=command&param=udevice&idx=' .. gasDeviceIDX .. '&nvalue=0&svalue=' .. gasLiters,
+                        method = 'GET'
+                    })
+                else
+                    domoticz.log('HW_Gas: Fout: Geen gasdata gevonden in de JSON-output.', domoticz.LOG_ERROR)
+                end
+            else
+                domoticz.log('HW_Gas: Fout bij ophalen data. Statuscode: ' .. tostring(item.statusCode), domoticz.LOG_ERROR)
+            end
+        end
+    end
+}
